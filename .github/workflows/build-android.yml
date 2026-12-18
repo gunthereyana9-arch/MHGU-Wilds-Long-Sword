@@ -1,0 +1,72 @@
+name: Build Android plugin
+
+# Put this file in your fork at: .github/workflows/build-android.yml
+# Run it from the Actions tab with "Run workflow".
+
+on:
+  workflow_dispatch:
+
+env:
+  RELEASE_REPO: zeta233/MHGU-Wilds-Long-Sword
+  RELEASE_TAG: v0.353-FX323r1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi
+          arm-none-eabi-gcc --version | head -n 1
+
+      - name: Install Rust nightly and the Forge build tool
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          rustup default nightly
+          cargo install cargo-mhgu-forge --locked
+
+      - name: Download the Windows package (only to prepare build inputs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dl
+          gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" --dir dl \
+            --pattern '*-Windows-Recomp.zip'
+          ls -l dl
+
+      - name: Prepare texture inputs from the Windows plugin
+        run: |
+          mkdir -p win
+          unzip -q -o dl/*-Windows-Recomp.zip '*mhw_ls_rebuild.nro' -d win
+          NRO=$(find win -name mhw_ls_rebuild.nro | head -n 1)
+          test -n "$NRO"
+          python3 scripts/prepare-fx323r1.py "$NRO"
+          python3 scripts/bake_steel.py
+          python3 scripts/bake_scar.py
+          ls -l integration/src/*.rgba
+
+      - name: Build the Android plugin
+        working-directory: integration
+        env:
+          ML_RECOMP_RUNTIME: android
+          ML_SWAP_R_ZR: '0'
+          ML_WORLD_COMBAT: '1'
+          ML_WORLD_INPUT_VM: '1'
+          ML_WORLD_PRESENTATION: '1'
+          ML_WILDS_MOVES: '1'
+          ML_ASCENDANCE_PROTOTYPE: '1'
+          ML_RADIANCE_IMPACT_FX: '1'
+          LINGYUE_CAPTURE32: '1'
+        run: |
+          cargo forge build --release
+          ls -l mhw_ls_rebuild.nro
+          sha256sum mhw_ls_rebuild.nro
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: my-plugin-Android
+          path: integration/mhw_ls_rebuild.nro
+          retention-days: 2
