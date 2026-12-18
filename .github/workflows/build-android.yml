@@ -35,12 +35,21 @@ jobs:
               raise SystemExit("already patched")
           block = """    // performance band painter: builds without the wound texture (Android,
               // Eden, Switch) repaint the whole polygon decal for every clipped
-              // rectangle. Paint the skin mask once per 8-row band instead.
+              // rectangle. Paint the skin mask in at most 3 bands instead.
               #[cfg(not(ml_recomp_runtime))]
               {
-                  for band in 0..8usize{
+                  let mut first=64usize;let mut last=0usize;
+                  for row in 0..64usize{
+                      if bits[row]!=0{first=first.min(row);last=row+1;}
+                  }
+                  if first>=last{return;}
+                  let span=last-first;
+                  let parts=((span+7)/8).clamp(1,3);
+                  for part in 0..parts{
+                      let top=first+span*part/parts;
+                      let end=first+span*(part+1)/parts;
                       let mut left=64usize;let mut right=0usize;
-                      for row in band*8..band*8+8{
+                      for row in top..end{
                           let b=bits[row];
                           if b!=0{
                               left=left.min(b.trailing_zeros() as usize);
@@ -48,7 +57,7 @@ jobs:
                           }
                       }
                       if left>=right{continue;}
-                      let lo=xy(left,band*8);let hi=xy(right,band*8+8);
+                      let lo=xy(left,top);let hi=xy(right,end);
                       let snap=|v:ImVec2|ImVec2::new((v.x+0.5)as i32 as f32,(v.y+0.5)as i32 as f32);
                       dl.push_clip_rect(snap(lo),snap(hi),true);
                       paint(lo,hi,1.0);
