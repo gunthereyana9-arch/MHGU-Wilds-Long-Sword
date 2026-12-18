@@ -70,3 +70,6 @@ jobs:
           name: my-plugin-Android
           path: integration/mhw_ls_rebuild.nro
           retention-days: 2
+        with:
+          repository: zeta233/MHGU-Wilds-Long-Sword
+          ref: v0.353-FX323r1
