@@ -1,5 +1,8 @@
 name: Build Android plugin
 
+# Put this file in your fork at: .github/workflows/build-android.yml
+# Run it from the Actions tab with "Run workflow".
+
 on:
   workflow_dispatch:
 
@@ -11,10 +14,53 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
+      # First test: build the official FX323r1 source exactly as released.
+      # Later, to build your own edits, change `repository` to your fork
+      # (use: ${{ github.repository }}) and `ref` to your branch name.
       - uses: actions/checkout@v4
         with:
           repository: zeta233/MHGU-Wilds-Long-Sword
           ref: v0.353-FX323r1
+
+      - name: Apply the wound performance fix
+        run: |
+          python3 - integration/src/wound_fx.rs <<'PYEOF'
+          import sys
+          path = sys.argv[1]
+          src = open(path, encoding="utf-8").read()
+          anchor = "    let mut cells=0u32;\n"
+          if src.count(anchor) != 1:
+              raise SystemExit("patch anchor not found exactly once; source differs from FX323r1")
+          if "performance band painter" in src:
+              raise SystemExit("already patched")
+          block = """    // performance band painter: builds without the wound texture (Android,
+              // Eden, Switch) repaint the whole polygon decal for every clipped
+              // rectangle. Paint the skin mask once per 8-row band instead.
+              #[cfg(not(ml_recomp_runtime))]
+              {
+                  for band in 0..8usize{
+                      let mut left=64usize;let mut right=0usize;
+                      for row in band*8..band*8+8{
+                          let b=bits[row];
+                          if b!=0{
+                              left=left.min(b.trailing_zeros() as usize);
+                              right=right.max(64-b.leading_zeros() as usize);
+                          }
+                      }
+                      if left>=right{continue;}
+                      let lo=xy(left,band*8);let hi=xy(right,band*8+8);
+                      let snap=|v:ImVec2|ImVec2::new((v.x+0.5)as i32 as f32,(v.y+0.5)as i32 as f32);
+                      dl.push_clip_rect(snap(lo),snap(hi),true);
+                      paint(lo,hi,1.0);
+                      dl.pop_clip_rect();
+                  }
+                  return;
+              }
+          """
+          open(path, "w", encoding="utf-8", newline="").write(src.replace(anchor, block + anchor, 1))
+          print("patched", path)
+          PYEOF
+          grep -c "performance band painter" integration/src/wound_fx.rs
 
       - name: Install ARM compiler
         run: |
