@@ -1,8 +1,5 @@
 name: Build Android plugin
 
-# Put this file in your fork at: .github/workflows/build-android.yml
-# Run it from the Actions tab with "Run workflow".
-
 on:
   workflow_dispatch:
 
@@ -15,6 +12,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: zeta233/MHGU-Wilds-Long-Sword
+          ref: v0.353-FX323r1
 
       - name: Install ARM compiler
         run: |
@@ -70,6 +70,3 @@ jobs:
           name: my-plugin-Android
           path: integration/mhw_ls_rebuild.nro
           retention-days: 2
-        with:
-          repository: zeta233/MHGU-Wilds-Long-Sword
-          ref: v0.353-FX323r1
