@@ -18,6 +18,19 @@ on:
         description: "Only for bands: most times one wound is painted (1 to 8)"
         type: string
         default: "3"
+      c_mode:
+        description: "Game-side wound work: stable_cache = my fix, stable = ids only, nomask = skip skin masks (test only), none = no fix"
+        type: choice
+        default: stable_cache
+        options:
+          - stable_cache
+          - stable
+          - nomask
+          - none
+      mask_every:
+        description: "Only for stable_cache: recompute each wound mask every N frames (1 to 6)"
+        type: string
+        default: "2"
 
 env:
   RELEASE_REPO: zeta233/MHGU-Wilds-Long-Sword
@@ -99,6 +112,72 @@ jobs:
           print("patched", path)
           PYEOF
           grep -c "performance band painter" integration/src/wound_fx.rs
+
+      - name: Apply the game-side wound fix
+        if: ${{ inputs.c_mode != 'none' }}
+        env:
+          C_MODE: ${{ inputs.c_mode }}
+          MASK_EVERY: ${{ inputs.mask_every }}
+        run: |
+          python3 - integration/c <<'PYEOF'
+          import os, sys
+          root = sys.argv[1]                       # the integration/c folder
+          mode = os.environ.get("C_MODE", "stable_cache")   # nomask | stable | stable_cache
+          every = int(os.environ.get("MASK_EVERY", "2"))
+          if not 1 <= every <= 6:
+              raise SystemExit("MASK_EVERY must be 1 to 6")
+
+          def edit(path, pairs):
+              t = open(path, encoding="utf-8", newline="").read()
+              for old, new in pairs:
+                  if t.count(old) != 1:
+                      raise SystemExit("anchor not found exactly once in %s: %s" % (path, old))
+                  t = t.replace(old, new, 1)
+              open(path, "w", encoding="utf-8", newline="").write(t)
+
+          ww = root + "/world_wounds.inc"
+          wm = root + "/wound_mask.inc"
+          CALL = "wound_mask(marker,&model,m->target,&w->surface,point,view,sx,sy)"
+          if mode == "nomask":
+              # diagnostic: never build the skin mask
+              edit(ww, [(CALL, "(const unsigned *)0")])
+              print("wound skin mask disabled (diagnostic)")
+          else:
+              ids = "WOUND_MONSTERS*WOUND_PARTS"
+              edit(ww, [(CALL, CALL.replace("wound_mask(marker,", "wound_mask(i*WOUND_PARTS+j,")),
+                        ("unsigned marker=0;", "unsigned marker=0;++wound_mask_frame;")])
+              pairs = [
+                  ("static WoundPatch wound_patches[WOUND_MARKERS];",
+                   "static WoundPatch wound_patches[%s];\n"
+                   "static unsigned wound_mask_frame,patch_cache[%s][128],patch_cache_frame[%s];\n"
+                   "static unsigned short patch_cache_root[%s][3];\n"
+                   "static unsigned char patch_cache_valid[%s];" % ((ids,) * 5)),
+                  ("if(slot>=WOUND_MARKERS||s->mesh>=m->mesh_count", "if(slot>=%s||s->mesh>=m->mesh_count" % ids),
+              ]
+              if mode == "stable_cache":
+                  pairs += [
+                      ("patch_bind(p,m,target,&mesh,s,center);",
+                       "{patch_cache_valid[slot]=0;patch_bind(p,m,target,&mesh,s,center);}"),
+                      ("    for(unsigned j=0;j<65;++j)for(unsigned k=0;k<3;++k)patch_bits[j][k]=0;",
+                       "    if(patch_cache_valid[slot]&&patch_cache_root[slot][0]==s->vertex[0]&&\n"
+                       "       patch_cache_root[slot][1]==s->vertex[1]&&patch_cache_root[slot][2]==s->vertex[2]&&\n"
+                       "       wound_mask_frame-patch_cache_frame[slot]<%du&&(wound_mask_frame+slot)%%%du)\n"
+                       "        return patch_cache[slot];\n"
+                       "    for(unsigned j=0;j<65;++j)for(unsigned k=0;k<3;++k)patch_bits[j][k]=0;" % (every, every)),
+                      ("    patch_cells();\n    return patch_out;",
+                       "    patch_cells();\n"
+                       "    for(unsigned i=0;i<128;++i)patch_cache[slot][i]=patch_out[i];\n"
+                       "    patch_cache_frame[slot]=wound_mask_frame;patch_cache_valid[slot]=1;\n"
+                       "    for(unsigned k=0;k<3;++k)patch_cache_root[slot][k]=s->vertex[k];\n"
+                       "    return patch_cache[slot];"),
+                  ]
+              # the wound_mask.inc file uses CRLF line endings in the release; match them
+              t = open(wm, encoding="utf-8", newline="").read()
+              if "\r\n" in t:
+                  pairs = [(a.replace("\n", "\r\n") if "\n" in a else a, b.replace("\n", "\r\n")) for a, b in pairs]
+              edit(wm, pairs)
+              print("wound masks: stable ids" + (", recompute every %d frames" % every if mode == "stable_cache" else ""))
+          PYEOF
 
       - name: Apply the flow tune
         run: |
@@ -191,6 +270,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: my-plugin-Android-${{ inputs.wound_mode }}-${{ inputs.max_parts }}
+          name: my-plugin-${{ inputs.wound_mode }}${{ inputs.max_parts }}-${{ inputs.c_mode }}${{ inputs.mask_every }}
           path: integration/mhw_ls_rebuild.nro
           retention-days: 2
